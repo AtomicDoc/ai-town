@@ -1,4 +1,4 @@
-import { applyDecision, processEvents, tickIntent } from './decisions';
+import { applyDecision, applyIdlePlan, processEvents, tickIntent } from './decisions';
 import { AgentEvent } from './decisionPolicy';
 import { newJob } from './jobs';
 import type { Game } from './game';
@@ -98,6 +98,59 @@ describe('processEvents (traditional policy)', () => {
     const { game, players, agents, logs } = fakeWorld();
     expect(processEvents(game, 100, agents.get('a:2'), players.get('p:2') as any)).toBe(false);
     expect(logs).toEqual([]);
+  });
+});
+
+describe('applyIdlePlan (config C free time)', () => {
+  const base = {
+    destination: { x: 35, y: 25 },
+    place: 'the village square',
+    emoji: '🗣️',
+    mode: 'llm' as const,
+    latencyMs: 400,
+  };
+
+  test('talk plan: starts a conversation, remembers it, logs the choice', () => {
+    const { game, players, agents, conversations, logs } = fakeWorld();
+    const alice = agents.get('a:2');
+    applyIdlePlan(game, 100, alice, players.get('p:2') as any, {
+      ...base,
+      description: 'asking about the shop',
+      talkTo: 'p:3' as any,
+    });
+    expect([...conversations.get('c:50').participants.keys()].sort()).toEqual(['p:2', 'p:3']);
+    expect(alice.recentActions?.[0].description).toBe(
+      'went to chat with Lucky about asking about the shop',
+    );
+    expect(logs[0]).toMatchObject({
+      trigger: 'routine.idle',
+      mode: 'llm',
+      choice: 'talk:Lucky: asking about the shop',
+      latencyMs: 400,
+    });
+  });
+
+  test('talk plan with a busy person: looks for them for a while instead', () => {
+    const { game, players, agents, conversations } = fakeWorld();
+    conversations.set('c:9', { participants: new Map([['p:3', {}]]) });
+    const alice = players.get('p:2')!;
+    applyIdlePlan(game, 100, agents.get('a:2'), alice as any, {
+      ...base,
+      description: 'gossip',
+      talkTo: 'p:3' as any,
+    });
+    expect(conversations.size).toBe(1);
+    expect(alice.activity).toMatchObject({ description: 'looking for Lucky', until: 20_100 });
+  });
+
+  test('place plan: sets a walk-then-do intent', () => {
+    const { game, players, agents } = fakeWorld();
+    const alice = agents.get('a:2');
+    applyIdlePlan(game, 100, alice, players.get('p:2') as any, {
+      ...base,
+      description: 'people-watching',
+    });
+    expect(alice.intent).toMatchObject({ kind: 'activity', place: 'the village square' });
   });
 });
 

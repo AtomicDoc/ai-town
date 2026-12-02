@@ -1,7 +1,7 @@
 import { v } from 'convex/values';
 import { ActionCtx, internalAction, internalQuery } from '../_generated/server';
 import { Id } from '../_generated/dataModel';
-import { IdlePlan, PLACES, idlePrompt, parseIdlePlan } from './idle';
+import { IdlePerson, IdlePlan, PLACES, freeToTalk, idlePrompt, parseIdlePlan } from './idle';
 import {
   DecisionChoice,
   EVENT_OPTIONS,
@@ -222,11 +222,18 @@ export const decisionPromptData = internalQuery({
       .query('playerDescriptions')
       .withIndex('worldId', (q) => q.eq('worldId', args.worldId))
       .collect();
+    const names = descriptions.map((d) => ({ playerId: d.playerId, name: d.name }));
+    const now = Date.now();
+    // Who this NPC could go and talk to (config C free time). Not offered
+    // right after a conversation, so pairs don't chat back to back forever.
+    const justTalked =
+      agent.lastConversation !== undefined && now < agent.lastConversation + CONVERSATION_COOLDOWN;
     return {
       player,
       agent,
       identity: agentDescription?.identity ?? '',
-      names: descriptions.map((d) => ({ playerId: d.playerId, name: d.name })),
+      names,
+      people: justTalked ? [] : freeToTalk(world, args.playerId, names, now),
     };
   },
 });
@@ -309,6 +316,7 @@ async function planIdleWithLlm(
   const started = Date.now();
   const randomPlace = PLACES[Math.floor(Math.random() * PLACES.length)];
   let parsed: ReturnType<typeof parseIdlePlan>;
+  let people: IdlePerson[] = [];
   try {
     const data = await ctx.runQuery(internal.aiTown.agentOperations.decisionPromptData, {
       worldId,
@@ -316,11 +324,13 @@ async function planIdleWithLlm(
     });
     const nameOf = (id: string) => data.names.find((n) => n.playerId === id)?.name ?? 'someone';
     const name = nameOf(playerId);
+    people = data.people;
     const { content } = await chatCompletion(
       {
         messages: idlePrompt({
           name,
           identity: data.identity,
+          people,
           context: livelihoodPrompts(
             { name, ...data.player },
             data.agent,
@@ -334,7 +344,7 @@ async function planIdleWithLlm(
       },
       llmTrace(ctx, 'decision.idle', playerId),
     );
-    parsed = parseIdlePlan(content, randomPlace);
+    parsed = parseIdlePlan(content, randomPlace, people);
     console.log(`[idle] ${playerId} LLM replied "${content.trim()}"`);
   } catch (e) {
     console.error(`[idle] LLM idle plan failed for ${playerId}: ${String(e)}`);
@@ -348,6 +358,7 @@ async function planIdleWithLlm(
     emoji: parsed?.emoji ?? fallback.emoji,
     mode: parsed ? 'llm' : 'llm-fallback',
     latencyMs: Date.now() - started,
+    ...(parsed?.talkTo ? { talkTo: parsed.talkTo as GameId<'players'> } : {}),
   };
 }
 
