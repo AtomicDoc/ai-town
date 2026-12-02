@@ -461,7 +461,17 @@ export function tickJob(game: Game, now: number, job: SerializedJob, player: Pla
   let recipient: ReturnType<typeof findWorkers>[number] | undefined;
   let delivery: JobSnapshot['delivery'];
   if (def.delivery && deliveryDue(job, def, countItem(player.inventory, def.delivery.item), now)) {
-    recipient = findWorkers(game, def.delivery.toJob).find((w) => w.player.id !== player.id);
+    // With several buyers (e.g. bakers in a 50-NPC run), go to whoever is
+    // furthest below their stock target.
+    const item = def.delivery.item;
+    const shortfall = (w: { job: SerializedJob; player: Player }) => {
+      const target = JOB_DEFINITIONS[w.job.kind].stockTarget;
+      const want = target?.item === item ? target.amount : Infinity;
+      return want - countItem(w.player.inventory, item);
+    };
+    recipient = findWorkers(game, def.delivery.toJob)
+      .filter((w) => w.player.id !== player.id)
+      .sort((a, b) => shortfall(b) - shortfall(a))[0];
     if (recipient) {
       delivery = { destination: resolveWorkplace(game, recipient.job) };
     }
