@@ -130,10 +130,6 @@ log "Stopping the world and exporting..."
 cx run testing:stop > /dev/null || true
 [ -n "$GPU_PID" ] && kill "$GPU_PID" 2> /dev/null || true
 GPU_PID=""
-for table in llmCalls decisions; do
-  cx data "$table" --limit 100000000 --format jsonl |
-    node scripts/filter-run.mjs "$RUN_ID" > "$OUT/$table.jsonl"
-done
 cat > "$OUT/meta.json" << EOF
 {
   "runId": "$RUN_ID",
@@ -148,4 +144,7 @@ cat > "$OUT/meta.json" << EOF
   "gitCommit": "$(git rev-parse --short HEAD)"
 }
 EOF
+# Page through this run's rows (meta.json is already written, so a failed
+# export can be retried with: node scripts/export-run.mjs <runId> <dir>).
+node scripts/export-run.mjs "$RUN_ID" "$OUT"
 log "Done: $OUT ($(wc -l < "$OUT/llmCalls.jsonl") LLM calls, $(wc -l < "$OUT/decisions.jsonl") decisions)"
