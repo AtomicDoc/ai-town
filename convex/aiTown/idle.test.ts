@@ -98,12 +98,41 @@ describe('talking as a free-time choice (config C)', () => {
     { playerId: 'p:1', name: 'Traveler' },
   ];
 
-  test('the prompt offers the free people with their roles', () => {
+  test('the prompt is neutral: both options named, formatted, and exemplified', () => {
     const [system] = idlePrompt({ name: 'Lucky', identity: '', context: [], people });
-    expect(system.content).toContain('talk to <name> | what you want to talk about');
-    expect(system.content).toContain('People free right now: Bob (farmer), Traveler.');
-    const [noPeople] = idlePrompt({ name: 'Lucky', identity: '', context: [] });
-    expect(noPeople.content).not.toContain('talk to');
+    const text = system.content;
+    expect(text).toContain(
+      'decide how to spend it: go somewhere and do something, or find someone to talk to.',
+    );
+    expect(text).toContain('People free to talk right now: Bob (farmer), Traveler.');
+    expect(text).toContain('Reply on one line, in one of these formats:');
+    expect(text).toContain('talk to <name> | what you want to talk about | one emoji');
+    expect(text).toContain('talk to Bob | asking how their day is going | 🗣️');
+    expect(text).toContain('the west grove | reading a book under a tree | 📖');
+    // No leftover wording that privileges the place option.
+    expect(text).not.toMatch(/exactly this format|if you'd rather/);
+  });
+
+  test('talkFirst puts the talk option first everywhere', () => {
+    const lines = idlePrompt({
+      name: 'Lucky',
+      identity: '',
+      context: [],
+      people,
+      talkFirst: true,
+    })[0].content.split('\n');
+    const index = (s: string) => lines.findIndex((l) => l.startsWith(s));
+    expect(lines.some((l) => l.includes('find someone to talk to, or go somewhere'))).toBe(true);
+    expect(index('People free to talk')).toBeLessThan(index('Places you can go'));
+    expect(index('talk to <name>')).toBeLessThan(index('place | what you do'));
+    expect(index('talk to Bob')).toBeLessThan(index('the west grove |'));
+  });
+
+  test('with nobody free, only the place option is shown and the prompt says so', () => {
+    const text = idlePrompt({ name: 'Lucky', identity: '', context: [] })[0].content;
+    expect(text).toContain('Nobody is free to talk right now.');
+    expect(text).toContain('Reply on one line, in this format:');
+    expect(text).not.toContain('talk to');
   });
 
   test('parses "talk to <name>" into a talk plan', () => {

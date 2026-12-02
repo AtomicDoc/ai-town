@@ -117,6 +117,7 @@ describe('applyIdlePlan (config C free time)', () => {
       ...base,
       description: 'asking about the shop',
       talkTo: 'p:3' as any,
+      offered: ['Lucky', 'Bob'],
     });
     expect([...conversations.get('c:50').participants.keys()].sort()).toEqual(['p:2', 'p:3']);
     expect(alice.recentActions?.[0].description).toBe(
@@ -127,6 +128,7 @@ describe('applyIdlePlan (config C free time)', () => {
       mode: 'llm',
       choice: 'talk:Lucky: asking about the shop',
       latencyMs: 400,
+      options: ['place', 'talk:Lucky', 'talk:Bob'],
     });
   });
 

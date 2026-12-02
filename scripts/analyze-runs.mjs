@@ -77,6 +77,7 @@ export function summarizeRun(meta, calls, decisions, gpu) {
   const routine = runDecisions.filter((d) => d.trigger.startsWith('routine.'));
   const events = runDecisions.filter((d) => d.trigger.startsWith('event.'));
   const eventLatency = events.filter((d) => d.latencyMs !== undefined).map((d) => d.latencyMs);
+  const idle = runDecisions.filter((d) => d.trigger === 'routine.idle');
   const perHour = (n) => (npcHours > 0 ? n / npcHours : null);
 
   const row = {
@@ -105,6 +106,11 @@ export function summarizeRun(meta, calls, decisions, gpu) {
       : '',
     llmFallbacks: runDecisions.filter((d) => d.mode === 'llm-fallback').length,
     eventDecisionP50Ms: percentile(eventLatency, 50) ?? '',
+    // Config C free time: how often talking was possible, and how often chosen.
+    idleDecisions: idle.length,
+    idleTalkOffered: idle.filter((d) => (d.options ?? []).some((o) => o.startsWith('talk:')))
+      .length,
+    idleTalkChosen: idle.filter((d) => d.choice.startsWith('talk:')).length,
   };
 
   // GPU: mean/max utilization and mean memory per GPU during the run.

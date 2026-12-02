@@ -167,6 +167,9 @@ export function applyIdlePlan(
     trigger: 'routine.idle',
     mode: plan.mode,
     choice,
+    // What was on offer: 'place' always, plus 'talk:<name>' per free person.
+    // Distinguishes "chose not to talk" from "nobody was available".
+    options: ['place', ...(plan.offered ?? []).map((name) => `talk:${name}`)],
     latencyMs: plan.latencyMs,
     policy: policyMode(),
   });
