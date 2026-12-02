@@ -1,0 +1,66 @@
+# Benchmarks (M6)
+
+How to run the configuration × NPC-count × model sweep on Molly and summarize it.
+
+## Before a session
+
+```
+cd ~/npc-project && docker compose up -d
+cd ai-town && git checkout -- convex/_generated && git pull && npx convex dev --once
+```
+
+**Don't run `npm run dev` during benchmarks.** Its `predev` step re-runs `init`, and its watcher redeploys code mid-run. Use a separate `tmux` window for the run itself:
+
+```
+tmux new -s bench
+```
+
+## One run
+
+```
+scripts/run-benchmark.sh --config D --npcs 20 --minutes 30
+```
+
+| Flag | Meaning |
+|---|---|
+| `--config A\|C\|D` | A = traditional (0 model calls), D = hybrid, C = llm-heavy |
+| `--npcs N` | total NPCs: the 5 hand-written characters + generated villagers (up to 65) |
+| `--minutes M` | how long the world runs after setup (1 game day = 20 min) |
+| `--model NAME` | sets `OLLAMA_MODEL` first (otherwise uses the current one) |
+| `--seed S` | which generated villagers (same seed → same population) |
+| `--run-id ID` | defaults to `<config>-<N>npc-<model>-s<seed>-<timestamp>` |
+
+Each run **wipes and re-creates the world** (the `llmCalls` and `decisions` tables are kept), so every run starts identically: 50 coins each, empty inventories, nobody hungry, no memories, beliefs, or opinions. It warms the model up with one untraced call, samples the GPUs every second, and writes:
+
+```
+experiments/<runId>/
+  meta.json         settings, start/end times, git commit
+  llmCalls.jsonl    every LLM/embedding call (purpose, latency, tokens)
+  decisions.jsonl   every decision (routine/event, scripted/llm, choice)
+  gpu.csv           per-GPU utilization, memory, power, temperature
+```
+
+`experiments/` is gitignored: **copy it off Molly after each session** (it's thesis data).
+
+## Summarize
+
+```
+node scripts/analyze-runs.mjs
+```
+
+This writes `experiments/summary.csv` / `summary.md` (one row per run: LLM calls per NPC-hour, chat p50/p95 latency, tokens per NPC-hour, LLM share of decisions, GPU utilization) and `experiments/<runId>/purposes.csv` (latency and tokens per call purpose).
+
+## Suggested sweep
+
+Trim this to the GPU time you're allotted. Run A first: it needs no GPU, so it can go any time.
+
+| | 5 NPCs | 20 NPCs | 50 NPCs |
+|---|---|---|---|
+| A (traditional) | 30 min | 30 min | 30 min |
+| D (hybrid) | 30 min | 30 min | 30 min |
+| C (llm-heavy) | 30 min | 30 min | 30 min |
+
+- **Repeats:** use 3 seeds (`--seed 1/2/3`) per cell for variance.
+- **Model tiers:** repeat D and C with the 13–14B and ~30B models at the NPC count each can sustain.
+
+A full 3 × 3 × 3-seed pass at 30 minutes is about 13.5 hours of run time per model, plus about 2 minutes of setup per run.

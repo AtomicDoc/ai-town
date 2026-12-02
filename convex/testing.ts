@@ -17,7 +17,8 @@ import { fetchEmbedding } from './util/llm';
 import { chatCompletion } from './util/llm';
 import { startConversationMessage } from './agent/conversation';
 import { GameId } from './aiTown/ids';
-import { jobKind } from './aiTown/jobs';
+import { JobKind, jobKind } from './aiTown/jobs';
+import { generateVillagers } from './aiTown/villagers';
 import { formatGameTime, gameHour } from './aiTown/clock';
 import { itemKind } from './aiTown/inventory';
 import { parseCoins } from './aiTown/economy';
@@ -26,8 +27,65 @@ import { playerActionKind } from './aiTown/actions';
 import { describeBelief } from './aiTown/relationships';
 import { eventKind } from './aiTown/decisionPolicy';
 
-// Clear all of the tables except for the embeddings cache.
-const excludedTables: Array<TableNames> = ['embeddingsCache'];
+// Clear all of the tables except for the embeddings cache and the experiment
+// metrics (llmCalls, decisions): those are thesis data and must survive the
+// per-run world wipe done by scripts/run-benchmark.sh.
+const excludedTables: Array<TableNames> = ['embeddingsCache', 'llmCalls', 'decisions'];
+
+// How many wipeable tables still have rows (0 = wipe finished).
+//   npx convex run testing:wipeRemaining
+export const wipeRemaining = internalQuery({
+  handler: async (ctx) => {
+    let remaining = 0;
+    for (const tableName of Object.keys(schema.tables)) {
+      if (excludedTables.includes(tableName as TableNames)) continue;
+      if (await ctx.db.query(tableName as TableNames).first()) remaining++;
+    }
+    return remaining;
+  },
+});
+
+// Number of agents in the default world (0 if there is none yet).
+//   npx convex run testing:agentCount
+export const agentCount = internalQuery({
+  handler: async (ctx) => {
+    const worldStatus = await ctx.db
+      .query('worldStatus')
+      .filter((q) => q.eq(q.field('isDefault'), true))
+      .first();
+    if (!worldStatus) return 0;
+    const world = await ctx.db.get(worldStatus.worldId);
+    return world?.agents.length ?? 0;
+  },
+});
+
+// M6: add generated villagers (deterministic for a given count and seed).
+//   npx convex run testing:addVillagers '{"count": 15, "seed": 1}'
+export const addVillagers = internalMutation({
+  args: { count: v.number(), seed: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const { worldStatus } = await getDefaultWorld(ctx.db);
+    const world = await ctx.db.get(worldStatus.worldId);
+    const descriptions = await ctx.db
+      .query('playerDescriptions')
+      .withIndex('worldId', (q) => q.eq('worldId', worldStatus.worldId))
+      .collect();
+    const jobCounts: Partial<Record<JobKind, number>> = {};
+    for (const a of world?.agents ?? []) {
+      if (a.job) jobCounts[a.job.kind] = (jobCounts[a.job.kind] ?? 0) + 1;
+    }
+    const villagers = generateVillagers(
+      args.count,
+      args.seed ?? 1,
+      descriptions.map((d) => d.name),
+      jobCounts,
+    );
+    for (const villager of villagers) {
+      await insertInput(ctx, worldStatus.worldId, 'addVillager', villager);
+    }
+    return villagers.map((v) => `${v.name}: ${v.job}`);
+  },
+});
 
 export const wipeAllTables = internalMutation({
   handler: async (ctx) => {

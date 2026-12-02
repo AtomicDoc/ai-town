@@ -14,7 +14,7 @@ import { point } from '../util/types';
 import { Descriptions } from '../../data/characters';
 import { AgentDescription } from './agentDescription';
 import { Agent } from './agent';
-import { isJobKind, isOnShift, jobKind, newJob } from './jobs';
+import { findOpenTile, isJobKind, isOnShift, jobKind, jobShift, newJob } from './jobs';
 import { gameHour } from './clock';
 
 /** The job (and shift override) a character in data/characters.ts should have. */
@@ -312,6 +312,41 @@ export const agentInputs = {
       }
       game.descriptionsModified = true;
       return updated;
+    },
+  }),
+  // M6: add one generated villager (see villagers.ts and testing:addVillagers).
+  addVillager: inputHandler({
+    args: {
+      name: v.string(),
+      character: v.string(),
+      identity: v.string(),
+      plan: v.string(),
+      job: jobKind,
+      shift: v.optional(jobShift),
+      workplaceTarget: point,
+    },
+    handler: (game, now, args) => {
+      const playerId = Player.join(game, now, args.name, args.character, args.identity);
+      const agentId = game.allocId('agents');
+      const job = newJob(args.job, args.shift);
+      job.workplace = findOpenTile(game.worldMap, args.workplaceTarget) ?? args.workplaceTarget;
+      game.world.agents.set(
+        agentId,
+        new Agent({
+          id: agentId,
+          playerId,
+          inProgressOperation: undefined,
+          lastConversation: undefined,
+          lastInviteAttempt: undefined,
+          toRemember: undefined,
+          job,
+        }),
+      );
+      game.agentDescriptions.set(
+        agentId,
+        new AgentDescription({ agentId, identity: args.identity, plan: args.plan }),
+      );
+      return { agentId };
     },
   }),
   createAgent: inputHandler({

@@ -40,6 +40,7 @@ import type * as aiTown_places from "../aiTown/places.js";
 import type * as aiTown_player from "../aiTown/player.js";
 import type * as aiTown_playerDescription from "../aiTown/playerDescription.js";
 import type * as aiTown_relationships from "../aiTown/relationships.js";
+import type * as aiTown_villagers from "../aiTown/villagers.js";
 import type * as aiTown_world from "../aiTown/world.js";
 import type * as aiTown_worldMap from "../aiTown/worldMap.js";
 import type * as constants from "../constants.js";
@@ -106,6 +107,7 @@ declare const fullApi: ApiFromModules<{
   "aiTown/player": typeof aiTown_player;
   "aiTown/playerDescription": typeof aiTown_playerDescription;
   "aiTown/relationships": typeof aiTown_relationships;
+  "aiTown/villagers": typeof aiTown_villagers;
   "aiTown/world": typeof aiTown_world;
   "aiTown/worldMap": typeof aiTown_worldMap;
   constants: typeof constants;
