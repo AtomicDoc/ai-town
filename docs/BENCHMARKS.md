@@ -42,6 +42,12 @@ experiments/<runId>/
 
 `experiments/` is gitignored: **copy it off Molly after each session** (it's thesis data).
 
+If a run's export ever fails, the data is still in Convex. Re-export it into the same folder without re-running:
+
+```
+node scripts/export-run.mjs <runId> experiments/<runId>
+```
+
 ## Summarize
 
 ```

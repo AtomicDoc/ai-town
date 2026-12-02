@@ -233,3 +233,33 @@ export const summary = internalQuery({
     };
   },
 });
+
+// ---------------------------------------------------------------------------
+// Export (M6): one page of a run's rows, via the runId index. Used by
+// scripts/export-run.mjs so large runs are fetched in pages.
+// ---------------------------------------------------------------------------
+
+export const EXPORT_PAGE_MAX = 1000;
+
+export const exportRunPage = internalQuery({
+  args: {
+    table: v.union(v.literal('llmCalls'), v.literal('decisions')),
+    runId: v.string(),
+    cursor: v.union(v.string(), v.null()),
+    numItems: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const numItems = Math.max(1, Math.min(args.numItems ?? 500, EXPORT_PAGE_MAX));
+    const page =
+      args.table === 'llmCalls'
+        ? await ctx.db
+            .query('llmCalls')
+            .withIndex('runId', (q) => q.eq('runId', args.runId))
+            .paginate({ cursor: args.cursor, numItems })
+        : await ctx.db
+            .query('decisions')
+            .withIndex('runId', (q) => q.eq('runId', args.runId))
+            .paginate({ cursor: args.cursor, numItems });
+    return { page: page.page, continueCursor: page.continueCursor, isDone: page.isDone };
+  },
+});
