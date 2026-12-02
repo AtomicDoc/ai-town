@@ -331,6 +331,8 @@ async function planIdleWithLlm(
           name,
           identity: data.identity,
           people,
+          // Random order so neither option benefits from coming first.
+          talkFirst: Math.random() < 0.5,
           context: livelihoodPrompts(
             { name, ...data.player },
             data.agent,
@@ -359,6 +361,7 @@ async function planIdleWithLlm(
     mode: parsed ? 'llm' : 'llm-fallback',
     latencyMs: Date.now() - started,
     ...(parsed?.talkTo ? { talkTo: parsed.talkTo as GameId<'players'> } : {}),
+    offered: people.map((p) => p.name),
   };
 }
 

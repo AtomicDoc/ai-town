@@ -79,6 +79,8 @@ export const serializedIdlePlan = v.object({
   latencyMs: v.number(),
   /** Set when the LLM chose to spend the time talking with someone. */
   talkTo: v.optional(playerId),
+  /** Names of the people offered as talk options (empty: talking wasn't possible). */
+  offered: v.optional(v.array(v.string())),
 });
 export type IdlePlan = Infer<typeof serializedIdlePlan>;
 
@@ -88,32 +90,61 @@ export type IdlePerson = { playerId: string; name: string; role?: string };
 /** At most this many people are offered, nearest first (keeps the prompt short). */
 export const MAX_PEOPLE_OFFERED = 6;
 
+/**
+ * The free-time prompt. Neutral between going somewhere alone and talking to
+ * someone: both are named in the task, both formats and one example of each
+ * are shown, and their order is set by `talkFirst` (randomized per call by the
+ * caller, since small models favor whichever option comes first). When nobody
+ * is free, only the place option is shown and the prompt says so.
+ */
 export function idlePrompt(args: {
   name: string;
   identity: string;
   context: string[];
   people?: IdlePerson[];
+  talkFirst?: boolean;
 }): { role: 'system' | 'user'; content: string }[] {
   const people = args.people ?? [];
-  const talkLines = people.length
-    ? [
-        `Or, if you'd rather spend the time with someone, reply: talk to <name> | what you want to talk about | one emoji`,
-        `People free right now: ${people
-          .map((p) => (p.role ? `${p.name} (${p.role})` : p.name))
-          .join(', ')}.`,
-      ]
-    : [];
+  const canTalk = people.length > 0;
+  const placeOption = {
+    format: `place | what you do there (a few words, starting with a verb ending in -ing) | one emoji`,
+    example: `the west grove | reading a book under a tree | 📖`,
+  };
+  const talkOption = {
+    format: `talk to <name> | what you want to talk about | one emoji`,
+    example: `talk to ${people[0]?.name ?? 'someone'} | asking how their day is going | 🗣️`,
+  };
+  const options = !canTalk
+    ? [placeOption]
+    : args.talkFirst
+      ? [talkOption, placeOption]
+      : [placeOption, talkOption];
+  const places = `Places you can go: ${PLACES.map((p) => p.name).join(', ')}.`;
+  const who = canTalk
+    ? `People free to talk right now: ${people
+        .map((p) => (p.role ? `${p.name} (${p.role})` : p.name))
+        .join(', ')}.`
+    : `Nobody is free to talk right now.`;
   return [
     {
       role: 'system',
       content: [
         `You are ${args.name}. ${args.identity}`,
         ...args.context,
-        `You have some free time right now. Staying true to your character and the time of day, decide where you go and what you do there.`,
-        `Places you can go: ${PLACES.map((p) => p.name).join(', ')}.`,
-        `Reply on one line in exactly this format: place | what you do (a few words, starting with a verb ending in -ing) | one emoji`,
-        `Example: the west grove | reading a book under a tree | 📖`,
-        ...talkLines,
+        canTalk
+          ? `You have some free time right now. Staying true to your character and the time of day, decide how to spend it: ${
+              args.talkFirst
+                ? 'find someone to talk to, or go somewhere and do something'
+                : 'go somewhere and do something, or find someone to talk to'
+            }.`
+          : `You have some free time right now. Staying true to your character and the time of day, decide where to go and what to do there.`,
+        ...(args.talkFirst && canTalk ? [who, places] : [places, who]),
+        options.length > 1
+          ? `Reply on one line, in one of these formats:`
+          : `Reply on one line, in this format:`,
+        ...options.map((o) => o.format),
+        options.length > 1 ? `Examples:` : `Example:`,
+        ...options.map((o) => o.example),
       ].join('\n'),
     },
     { role: 'user', content: 'Your plan:' },
