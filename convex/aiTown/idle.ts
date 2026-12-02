@@ -14,6 +14,8 @@ import { Point, point } from '../util/types';
 import { distance } from '../util/geometry';
 import { formatGameTime, gameHour } from './clock';
 import { PLACES, Place } from './places';
+import { playerId } from './ids';
+import { JOB_DEFINITIONS, SerializedJob, isOnShift } from './jobs';
 
 export { PLACES };
 export type { Place };
@@ -75,14 +77,32 @@ export const serializedIdlePlan = v.object({
   emoji: v.string(),
   mode: v.union(v.literal('llm'), v.literal('llm-fallback')),
   latencyMs: v.number(),
+  /** Set when the LLM chose to spend the time talking with someone. */
+  talkTo: v.optional(playerId),
 });
 export type IdlePlan = Infer<typeof serializedIdlePlan>;
+
+/** Someone the NPC could go and talk to right now. */
+export type IdlePerson = { playerId: string; name: string; role?: string };
+
+/** At most this many people are offered, nearest first (keeps the prompt short). */
+export const MAX_PEOPLE_OFFERED = 6;
 
 export function idlePrompt(args: {
   name: string;
   identity: string;
   context: string[];
+  people?: IdlePerson[];
 }): { role: 'system' | 'user'; content: string }[] {
+  const people = args.people ?? [];
+  const talkLines = people.length
+    ? [
+        `Or, if you'd rather spend the time with someone, reply: talk to <name> | what you want to talk about | one emoji`,
+        `People free right now: ${people
+          .map((p) => (p.role ? `${p.name} (${p.role})` : p.name))
+          .join(', ')}.`,
+      ]
+    : [];
   return [
     {
       role: 'system',
@@ -93,38 +113,96 @@ export function idlePrompt(args: {
         `Places you can go: ${PLACES.map((p) => p.name).join(', ')}.`,
         `Reply on one line in exactly this format: place | what you do (a few words, starting with a verb ending in -ing) | one emoji`,
         `Example: the west grove | reading a book under a tree | 📖`,
+        ...talkLines,
       ].join('\n'),
     },
     { role: 'user', content: 'Your plan:' },
   ];
 }
 
+/**
+ * Who `selfId` could go and talk to: other players not in a conversation and
+ * (for NPCs) not working a shift, nearest first. Humans are included.
+ */
+export function freeToTalk(
+  world: {
+    players: { id: string; human?: string; position: Point }[];
+    agents: { playerId: string; job?: SerializedJob }[];
+    conversations: { participants: { playerId: string }[] }[];
+  },
+  selfId: string,
+  names: { playerId: string; name: string }[],
+  now: number,
+): IdlePerson[] {
+  const self = world.players.find((p) => p.id === selfId);
+  if (!self) return [];
+  const talking = new Set(
+    world.conversations.flatMap((c) => c.participants.map((m) => m.playerId)),
+  );
+  return world.players
+    .filter((p) => p.id !== selfId && !talking.has(p.id))
+    .filter((p) => {
+      const job = world.agents.find((a) => a.playerId === p.id)?.job;
+      return !job || !isOnShift(job, gameHour(now));
+    })
+    .sort((a, b) => distance(a.position, self.position) - distance(b.position, self.position))
+    .slice(0, MAX_PEOPLE_OFFERED)
+    .map((p) => {
+      const job = world.agents.find((a) => a.playerId === p.id)?.job;
+      return {
+        playerId: p.id,
+        name: names.find((n) => n.playerId === p.id)?.name ?? 'someone',
+        ...(job ? { role: JOB_DEFINITIONS[job.kind].title } : {}),
+      };
+    })
+    .filter((p) => p.name !== 'someone');
+}
+
 const EMOJI = /\p{Extended_Pictographic}/u;
 
 /**
- * Parse "place | activity | emoji". Unknown places fall back to `fallbackPlace`;
- * an unusable activity returns undefined (caller uses a scripted activity).
+ * Parse "place | activity | emoji", or "talk to <name> | topic | emoji" when
+ * `people` were offered. Unknown places fall back to `fallbackPlace`; an
+ * unusable activity returns undefined (caller uses a scripted activity).
  */
 export function parseIdlePlan(
   reply: string,
   fallbackPlace: Place,
-): { place: Place; description: string; emoji: string } | undefined {
+  people: IdlePerson[] = [],
+): { place: Place; description: string; emoji: string; talkTo?: string } | undefined {
   const line = reply.split('\n').find((l) => l.includes('|')) ?? reply;
   const [rawPlace = '', rawActivity = '', rawEmoji = ''] = line.split('|').map((s) => s.trim());
+  const talk = /^\W*talk(?:ing)?\s+(?:to|with)\s+(.+)$/i.exec(rawPlace);
+  if (talk) {
+    const wanted = talk[1]
+      .replace(/[^A-Za-z ]/g, '')
+      .trim()
+      .toLowerCase();
+    const person = people.find((p) => p.name.toLowerCase() === wanted);
+    if (person) {
+      const topic = cleanActivity(rawActivity) || 'catching up';
+      const emoji = (rawEmoji.match(EMOJI) ?? line.match(EMOJI))?.[0] ?? '🗣️';
+      return { place: fallbackPlace, description: topic, emoji, talkTo: person.playerId };
+    }
+  }
   const lowered = rawPlace.toLowerCase();
   const place =
     PLACES.find((p) => lowered.includes(p.name.replace(/^the /, ''))) ??
     PLACES.find((p) => line.toLowerCase().includes(p.name.replace(/^the /, ''))) ??
     fallbackPlace;
-  const description = rawActivity
-    .replace(/^["'`*\s]+|["'`*.\s]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .toLowerCase()
-    .slice(0, MAX_ACTIVITY_LENGTH)
-    .trim();
+  const description = cleanActivity(rawActivity);
   if (description.length < 3) {
     return undefined;
   }
   const emoji = (rawEmoji.match(EMOJI) ?? line.match(EMOJI))?.[0] ?? DEFAULT_IDLE_EMOJI;
   return { place, description, emoji };
+}
+
+function cleanActivity(raw: string): string {
+  return raw
+    .replace(/^["'`*\s]+|["'`*.\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .slice(0, MAX_ACTIVITY_LENGTH)
+    .trim();
 }

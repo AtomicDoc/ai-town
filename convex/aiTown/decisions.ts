@@ -15,7 +15,7 @@ import { Conversation } from './conversation';
 import { movePlayer } from './movement';
 import { countItem } from './inventory';
 import { approach, findOpenTile, findWorkers, resolveWorkplace } from './jobs';
-import { IDLE_ACTIVITY_DURATION, nearestPlace, recordAction } from './idle';
+import { IDLE_ACTIVITY_DURATION, IdlePlan, nearestPlace, recordAction } from './idle';
 import { INTERACT_DISTANCE, performPlayerAction } from './actions';
 import {
   AgentEvent,
@@ -114,6 +114,62 @@ export function processEvents(game: Game, now: number, agent: Agent, player: Pla
     options: decision.options,
   });
   return true;
+}
+
+/** How long an NPC spends "looking for" someone who turned out to be busy. */
+export const LOOKING_FOR_DURATION = 20_000;
+
+/**
+ * Apply a config-C free-time plan: either start a conversation with the chosen
+ * person, or walk to the chosen place and do the activity (via an intent).
+ */
+export function applyIdlePlan(
+  game: Game,
+  now: number,
+  agent: Agent,
+  player: Player,
+  plan: IdlePlan,
+) {
+  let choice: string;
+  if (plan.talkTo) {
+    const other = game.world.players.get(plan.talkTo as GameId<'players'>);
+    const who = nameOf(game, plan.talkTo);
+    const note = startTalking(game, now, player, other);
+    if (note.startsWith('talking')) {
+      agent.lastInviteAttempt = now;
+      recordAction(agent, now, `went to chat with ${who} about ${plan.description}`);
+    } else {
+      // Busy after all: spend a moment looking for them, so the next plan (and
+      // its LLM call) doesn't come straight away.
+      player.activity = {
+        description: `looking for ${who}`,
+        emoji: '👀',
+        until: now + LOOKING_FOR_DURATION,
+      };
+    }
+    choice = `talk:${who}: ${plan.description}`;
+    console.log(`[idle] ${player.id} wants to talk to ${who} (${plan.description}): ${note}`);
+  } else {
+    agent.intent = {
+      kind: 'activity',
+      destination: plan.destination,
+      place: plan.place,
+      description: plan.description,
+      emoji: plan.emoji,
+      until: now + INTENT_TIMEOUT,
+    };
+    choice = `${plan.place}: ${plan.description}`;
+    console.log(`[idle] ${player.id} plans: ${plan.description} at ${plan.place} (${plan.mode})`);
+  }
+  game.logDecision({
+    at: now,
+    playerId: player.id,
+    trigger: 'routine.idle',
+    mode: plan.mode,
+    choice,
+    latencyMs: plan.latencyMs,
+    policy: policyMode(),
+  });
 }
 
 /** Apply the outcome of an LLM decision (called from the finishDecision input). */
