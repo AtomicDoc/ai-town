@@ -8,6 +8,7 @@ import {
   describeEvent,
   enqueueEvent,
   parseChoice,
+  parseDecisionReply,
   policyMode,
   takeNextEvent,
 } from './decisionPolicy';
@@ -131,7 +132,24 @@ describe('LLM prompt and parsing', () => {
     });
     expect(system.content).toContain('- confront: go up to Traveler and have it out with them');
     expect(system.content).toContain('- avoid: keep your distance from Traveler');
-    expect(system.content).toContain('Reply with only the option name.');
+    expect(system.content).toContain('Format: <option> | <why, in one short sentence>');
+  });
+
+  test('parseDecisionReply splits the choice from the reason', () => {
+    const opts = EVENT_OPTIONS.robbed.options;
+    expect(
+      parseDecisionReply('confront | Nobody steals my bread and gets away with it.', opts),
+    ).toEqual({ choice: 'confront', reason: 'Nobody steals my bread and gets away with it.' });
+    // A reason that mentions another option doesn't change the choice.
+    expect(parseDecisionReply('avoid | I would rather ignore them than confront.', opts)).toEqual({
+      choice: 'avoid',
+      reason: 'I would rather ignore them than confront.',
+    });
+    // No separator: still finds the choice; no reason.
+    expect(parseDecisionReply('warnOthers', opts)).toEqual({ choice: 'warnOthers' });
+    // Unusable choice but a reason: the caller falls back, keeping the reason.
+    expect(parseDecisionReply('scream | I am upset', opts)).toEqual({ reason: 'I am upset' });
+    expect(parseDecisionReply(`ignore | ${'x'.repeat(500)}`, opts).reason).toHaveLength(200);
   });
 
   test('parseChoice handles plain, spaced, and chatty replies', () => {

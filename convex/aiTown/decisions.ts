@@ -186,6 +186,7 @@ export function finishLlmDecision(
   mode: 'llm' | 'llm-fallback',
   options: DecisionChoice[],
   latencyMs: number,
+  reason?: string,
 ) {
   if (player.activity?.description === THINKING_ACTIVITY.description) {
     player.activity.until = now;
@@ -199,6 +200,7 @@ export function finishLlmDecision(
     choice,
     options,
     latencyMs,
+    ...(reason ? { reason } : {}),
     policy: policyMode(),
   });
 }

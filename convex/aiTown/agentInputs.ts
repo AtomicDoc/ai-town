@@ -170,6 +170,7 @@ export const agentInputs = {
       mode: v.union(v.literal('llm'), v.literal('llm-fallback')),
       options: v.array(decisionChoice),
       latencyMs: v.number(),
+      reason: v.optional(v.string()),
     },
     handler: (game, now, args) => {
       const agent = game.world.agents.get(parseGameId('agents', args.agentId));
@@ -195,6 +196,7 @@ export const agentInputs = {
         args.mode,
         args.options,
         args.latencyMs,
+        args.reason,
       );
       return null;
     },
