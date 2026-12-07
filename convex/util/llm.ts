@@ -197,14 +197,22 @@ export function ollamaUrls(): string[] {
   return list.length ? list : [getLLMConfig().url];
 }
 
-/** Small stable string hash (FNV-1a). */
+/** Small stable string hash (FNV-1a with a bit mixer). */
 export function hashString(s: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 0x01000193) >>> 0;
   }
-  return h;
+  // Finalizer (murmur3 fmix32). Without it, FNV-1a's low bit is just the parity
+  // of the characters' low bits, so `% 2` sent p:0, p:2, p:4, p:6, p:8 (the five
+  // hand-written characters) all to the same GPU.
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
 }
 
 let roundRobin = 0;

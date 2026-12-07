@@ -25,6 +25,17 @@ describe('pickUrl (dual-GPU routing)', () => {
     for (const n of counts.values()) expect(n).toBeGreaterThanOrEqual(15);
   });
 
+  test('the five hand-written characters (p:0, p:2, ... p:8) are not all on one GPU', () => {
+    const picks = ['p:0', 'p:2', 'p:4', 'p:6', 'p:8'].map((id) => pickUrl(urls, id));
+    expect(new Set(picks).size).toBe(2);
+  });
+
+  test('20 NPCs as AI Town numbers them (even player ids) split roughly evenly', () => {
+    const onFirst = [...Array(20)].filter((_, i) => pickUrl(urls, `p:${2 * i}`) === urls[0]).length;
+    expect(onFirst).toBeGreaterThanOrEqual(7);
+    expect(onFirst).toBeLessThanOrEqual(13);
+  });
+
   test('calls without a player alternate', () => {
     const a = pickUrl(urls);
     const b = pickUrl(urls);
