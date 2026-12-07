@@ -27,6 +27,18 @@ export function nearestPlace(position: Point): Place {
   );
 }
 
+/** Tiles within which someone counts as being "at" a named place. */
+export const AT_PLACE_RADIUS = 6;
+
+/**
+ * The named place `position` is actually at, or undefined if it's not near any
+ * (so a random activity in the open isn't labeled "gardening at the bakery").
+ */
+export function placeAt(position: Point): string | undefined {
+  const place = nearestPlace(position);
+  return distance(place.target, position) <= AT_PLACE_RADIUS ? place.name : undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Recent actions (all modes)
 // ---------------------------------------------------------------------------

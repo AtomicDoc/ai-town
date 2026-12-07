@@ -19,6 +19,7 @@ import { startConversationMessage } from './agent/conversation';
 import { GameId } from './aiTown/ids';
 import { JobKind, jobKind } from './aiTown/jobs';
 import { generateVillagers } from './aiTown/villagers';
+import { pickScriptedEvent } from './aiTown/scriptedEvents';
 import { formatGameTime, gameHour } from './aiTown/clock';
 import { itemKind } from './aiTown/inventory';
 import { parseCoins } from './aiTown/economy';
@@ -301,6 +302,36 @@ export const act = internalMutation({
       action: args.action,
       item: args.item,
     });
+  },
+});
+
+// M6: stage the index-th scripted event of a run (see aiTown/scriptedEvents.ts).
+//   npx convex run testing:injectEvent '{"seed": 1, "index": 1}'
+export const injectEvent = internalMutation({
+  args: { seed: v.number(), index: v.number() },
+  handler: async (ctx, args) => {
+    const { worldStatus } = await getDefaultWorld(ctx.db);
+    const world = await ctx.db.get(worldStatus.worldId);
+    const npcs = (world?.agents ?? []).map((a) => {
+      const inventory = world?.players.find((p) => p.id === a.playerId)?.inventory ?? {};
+      return {
+        playerId: a.playerId,
+        holdsItems: Object.values(inventory).some((n) => n > 0),
+      };
+    });
+    const event = pickScriptedEvent(args.seed, args.index, npcs);
+    if (!event) return 'no event (not enough NPCs)';
+    if (event.kind === 'theft') {
+      await insertInput(ctx, worldStatus.worldId, 'stageTheft', {
+        thiefId: event.thiefId as GameId<'players'>,
+        victimId: event.victimId as GameId<'players'>,
+      });
+      return `theft: ${event.thiefId} from ${event.victimId}`;
+    }
+    await insertInput(ctx, worldStatus.worldId, 'stageBrokeAndHungry', {
+      playerId: event.playerId as GameId<'players'>,
+    });
+    return `brokeAndHungry: ${event.playerId}`;
   },
 });
 

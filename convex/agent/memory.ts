@@ -5,10 +5,16 @@ import { internal } from '../_generated/api';
 import { LLMMessage, LlmTrace, chatCompletion, fetchEmbedding } from '../util/llm';
 import { llmTrace } from '../util/llmTrace';
 import { policyMode } from '../aiTown/decisionPolicy';
+import { formatGameTime, gameHour } from '../aiTown/clock';
 import { asyncMap } from '../util/asyncMap';
 import { GameId, agentId, conversationId, playerId } from '../aiTown/ids';
 import { SerializedPlayer } from '../aiTown/player';
 import { memoryFields } from './schema';
+
+// Conversation memories: a few sentences, capped (AI Town's default was up to
+// 500 tokens; see rememberConversation).
+export const MEMORY_SUMMARY_SENTENCES = '3 to 4';
+export const MEMORY_SUMMARY_MAX_TOKENS = 150;
 
 // How long to wait before updating a memory's last access time.
 export const MEMORY_ACCESS_THROTTLE = 300_000; // In ms
@@ -50,9 +56,12 @@ export async function rememberConversation(
   const llmMessages: LLMMessage[] = [
     {
       role: 'user',
-      content: `You are ${player.name}, and you just finished a conversation with ${otherPlayer.name}. I would
-      like you to summarize the conversation from ${player.name}'s perspective, using first-person pronouns like
-      "I," and add if you liked or disliked this interaction.`,
+      // M6: kept short. At 50 NPCs, AI Town's original open-ended summaries
+      // (~260 tokens each) were over half of all LLM output and queued live
+      // conversation behind them.
+      content: `You are ${player.name}, and you just finished a conversation with ${otherPlayer.name}.
+      Summarize the conversation from ${player.name}'s perspective in ${MEMORY_SUMMARY_SENTENCES} short sentences,
+      using first-person pronouns like "I", and say whether you liked or disliked this interaction.`,
     },
   ];
   const authors = new Set<GameId<'players'>>();
@@ -69,13 +78,14 @@ export async function rememberConversation(
   const { content } = await chatCompletion(
     {
       messages: llmMessages,
-      max_tokens: 500,
+      max_tokens: MEMORY_SUMMARY_MAX_TOKENS,
     },
     llmTrace(ctx, 'memory.summary', playerId),
   );
-  const description = `Conversation with ${otherPlayer.name} at ${new Date(
-    data.conversation._creationTime,
-  ).toLocaleString()}: ${content}`;
+  // Game time, not the real date (the village runs on its own clock).
+  const description = `Conversation with ${otherPlayer.name} at ${formatGameTime(
+    gameHour(data.conversation._creationTime),
+  )}: ${content.trim()}`;
   const importance = await calculateImportance(
     description,
     llmTrace(ctx, 'memory.importance', playerId),

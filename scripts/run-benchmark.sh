@@ -4,6 +4,7 @@
 #
 #   scripts/run-benchmark.sh --config D --npcs 20 --minutes 30
 #   scripts/run-benchmark.sh --config C --npcs 50 --minutes 60 --model llama3.1:8b --seed 2
+#   scripts/run-benchmark.sh --config D --npcs 20 --minutes 20 --events 4   # 4 scripted events
 #
 # Steps:
 #   1. set DECISION_POLICY / EXPERIMENT_CONFIG / EXPERIMENT_RUN_ID / KEEP_WORLD_RUNNING
@@ -25,9 +26,10 @@ NPCS=5
 MINUTES=30
 MODEL=""
 SEED=1
+EVENTS=0
 RUN_ID=""
 usage() {
-  sed -n '2,8p' "$0"
+  sed -n '2,9p' "$0"
   exit 1
 }
 while [ $# -gt 0 ]; do
@@ -37,6 +39,7 @@ while [ $# -gt 0 ]; do
     --minutes) MINUTES="$2"; shift 2 ;;
     --model) MODEL="$2"; shift 2 ;;
     --seed) SEED="$2"; shift 2 ;;
+    --events) EVENTS="$2"; shift 2 ;;
     --run-id) RUN_ID="$2"; shift 2 ;;
     *) usage ;;
   esac
@@ -121,8 +124,17 @@ else
   log "nvidia-smi not found: no GPU samples for this run"
 fi
 START_MS=$(date +%s%3N)
-log "Running for $MINUTES minutes (unattended; Ctrl+C aborts and still cleans up)..."
-sleep $((MINUTES * 60))
+log "Running for $MINUTES minutes with $EVENTS scripted events (unattended; Ctrl+C aborts and still cleans up)..."
+# Scripted events at evenly spaced times: event i at i/(N+1) of the run.
+TOTAL=$((MINUTES * 60))
+ELAPSED=0
+for i in $(seq 1 "$EVENTS"); do
+  AT=$((TOTAL * i / (EVENTS + 1)))
+  sleep $((AT - ELAPSED))
+  ELAPSED=$AT
+  log "Event $i/$EVENTS: $(cx run testing:injectEvent "{\"seed\": $SEED, \"index\": $i}" | tail -1)"
+done
+sleep $((TOTAL - ELAPSED))
 END_MS=$(date +%s%3N)
 
 # 5. Stop and export.
@@ -138,6 +150,7 @@ cat > "$OUT/meta.json" << EOF
   "npcs": $NPCS,
   "minutes": $MINUTES,
   "seed": $SEED,
+  "events": $EVENTS,
   "model": "$MODEL_IN_USE",
   "startedAt": $START_MS,
   "endedAt": $END_MS,

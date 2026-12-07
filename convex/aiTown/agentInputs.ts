@@ -1,10 +1,12 @@
 import { v } from 'convex/values';
 import { agentId, conversationId, parseGameId, playerId } from './ids';
-import { addItem, itemKind, removeItem } from './inventory';
-import { gossipFromLine } from './relationships';
+import { addItem, itemKind, removeItem, transferItem } from './inventory';
+import { gossipFromLine, recordTheft } from './relationships';
+import { mostHeldItem } from './actions';
+import { HUNGER_FULL_TIME } from './needs';
 import { decisionChoice, enqueueEvent, serializedEvent } from './decisionPolicy';
 import { applyIdlePlan, finishLlmDecision, logRoutine } from './decisions';
-import { nearestPlace, recordAction, serializedIdlePlan } from './idle';
+import { placeAt, recordAction, serializedIdlePlan } from './idle';
 import { Player, activity } from './player';
 import { Conversation, conversationInputs } from './conversation';
 import { movePlayer } from './movement';
@@ -94,7 +96,7 @@ export const agentInputs = {
       }
       if (args.activity) {
         player.activity = args.activity;
-        recordAction(agent, now, args.activity.description, nearestPlace(player.position).name);
+        recordAction(agent, now, args.activity.description, placeAt(player.position));
       }
       if (args.plan) {
         applyIdlePlan(game, now, agent, player, args.plan);
@@ -202,6 +204,50 @@ export const agentInputs = {
     },
   }),
   // Testing helper: queue an unusual event on an agent (see testing:event).
+  // M6 scripted events (testing:injectEvent): a theft staged where the victim
+  // stands, so the victim and onlookers react through the decision policy.
+  stageTheft: inputHandler({
+    args: { thiefId: playerId, victimId: playerId },
+    handler: (game, now, args) => {
+      const thief = game.world.players.get(parseGameId('players', args.thiefId));
+      const victim = game.world.players.get(parseGameId('players', args.victimId));
+      if (!thief || !victim || thief.id === victim.id) {
+        throw new Error('stageTheft needs two different players');
+      }
+      const item = mostHeldItem(victim.inventory) ?? 'bread';
+      const took = transferItem(victim.inventory, thief.inventory, item, 1);
+      const { witnesses } = recordTheft(game, now, thief.id, victim.id, item, 1, victim.position);
+      const thiefAgent = [...game.world.agents.values()].find((a) => a.playerId === thief.id);
+      if (thiefAgent) {
+        const victimName = game.playerDescriptions.get(victim.id)?.name ?? 'someone';
+        recordAction(thiefAgent, now, `stole ${item} from ${victimName}`, placeAt(victim.position));
+      }
+      console.log(
+        `[event] staged theft: ${thief.id} took ${took ? 1 : 0} ${item} from ${victim.id}; witnesses: ${
+          witnesses.join(', ') || 'none'
+        }`,
+      );
+      return { item, took, witnesses };
+    },
+  }),
+  // M6 scripted events: make an NPC actually broke and hungry (no coins, no
+  // bread, hunger past EAT_AT); the needs system then raises brokeAndHungry.
+  stageBrokeAndHungry: inputHandler({
+    args: { playerId },
+    handler: (game, now, args) => {
+      const player = game.world.players.get(parseGameId('players', args.playerId));
+      const agent = [...game.world.agents.values()].find((a) => a.playerId === args.playerId);
+      if (!player || !agent) {
+        throw new Error(`No NPC ${args.playerId}`);
+      }
+      player.coins = 0;
+      const bread = player.inventory.bread ?? 0;
+      if (bread > 0) removeItem(player.inventory, 'bread', bread);
+      agent.needs = { lastAteAt: now - HUNGER_FULL_TIME * 0.6 };
+      console.log(`[event] staged broke and hungry: ${player.id}`);
+      return null;
+    },
+  }),
   debugEvent: inputHandler({
     args: { playerId, event: serializedEvent },
     handler: (game, now, args) => {

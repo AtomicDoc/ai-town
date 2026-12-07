@@ -3,7 +3,7 @@ import { Id } from '../_generated/dataModel';
 import { ActionCtx, internalQuery } from '../_generated/server';
 import { LLMMessage, chatCompletion } from '../util/llm';
 import { llmTrace } from '../util/llmTrace';
-import { livelihoodPrompts } from '../aiTown/livelihood';
+import { livelihoodPrompts, villageRoster } from '../aiTown/livelihood';
 import { socialPrompts } from '../aiTown/relationships';
 import { policyMode } from '../aiTown/decisionPolicy';
 import { CannedSpeakerState, cannedLine } from '../aiTown/cannedDialogue';
@@ -66,15 +66,13 @@ export async function startConversationMessage(
   playerId: GameId<'players'>,
   otherPlayerId: GameId<'players'>,
 ): Promise<string> {
-  const { player, otherPlayer, agent, otherAgent, lastConversation, names } = await ctx.runQuery(
-    selfInternal.queryPromptData,
-    {
+  const { player, otherPlayer, agent, otherAgent, lastConversation, names, roster } =
+    await ctx.runQuery(selfInternal.queryPromptData, {
       worldId,
       playerId,
       otherPlayerId,
       conversationId,
-    },
-  );
+    });
   if (policyMode() === 'traditional') {
     return await cannedReply(ctx, worldId, conversationId, 'start', {
       player,
@@ -107,6 +105,7 @@ export async function startConversationMessage(
   prompt.push(
     ...socialPrompts(agent, player.id, otherPlayer.id, otherPlayer.name, nameLookup(names)),
   );
+  prompt.push(roster);
   prompt.push(...previousConversationPrompt(otherPlayer, lastConversation));
   prompt.push(...untrustedMemoryInstructions(memories));
   if (memoryWithOtherPlayer) {
@@ -132,14 +131,36 @@ export async function startConversationMessage(
     },
     llmTrace(ctx, 'conversation.start', playerId),
   );
-  return trimContentPrefx(content, lastPrompt);
+  return trimContentPrefx(content, lastPrompt, player.name);
 }
 
-function trimContentPrefx(content: string, prompt: string) {
+function trimContentPrefx(content: string, prompt: string, speakerName?: string) {
   if (content.startsWith(prompt)) {
-    return content.slice(prompt.length).trim();
+    return cleanReply(content.slice(prompt.length), speakerName);
   }
-  return content;
+  return cleanReply(content, speakerName);
+}
+
+/**
+ * Tidy an NPC's reply (M6): drop a leading "I'll say:" or "Name:" label,
+ * *asterisk actions*, a stage direction in parentheses at the start or end,
+ * and quotes wrapped around the whole line. Never returns an empty string.
+ */
+export function cleanReply(raw: string, speakerName?: string): string {
+  let text = raw.trim();
+  text = text.replace(/^(i'?ll say|i say|i would say|i'd say)\s*:\s*/i, '');
+  if (speakerName) {
+    const escaped = speakerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(`^${escaped}\\s*:\\s*`, 'i'), '');
+  }
+  text = text.replace(/\*[^*\n]{1,60}\*/g, ' ');
+  text = text.replace(/^\([^)\n]{1,60}\)\s*/, '').replace(/\s*\([^)\n]{1,60}\)\s*$/, '');
+  text = text.replace(/\s+/g, ' ').trim();
+  const quoted = /^["“](.*)["”]$/.exec(text);
+  if (quoted && !/["“”]/.test(quoted[1])) {
+    text = quoted[1].trim();
+  }
+  return text || raw.trim();
 }
 
 export async function continueConversationMessage(
@@ -150,15 +171,13 @@ export async function continueConversationMessage(
   otherPlayerId: GameId<'players'>,
 ): Promise<string> {
   const trace = llmTrace(ctx, 'conversation.continue', playerId);
-  const { player, otherPlayer, conversation, agent, otherAgent, names } = await ctx.runQuery(
-    selfInternal.queryPromptData,
-    {
+  const { player, otherPlayer, conversation, agent, otherAgent, names, roster } =
+    await ctx.runQuery(selfInternal.queryPromptData, {
       worldId,
       playerId,
       otherPlayerId,
       conversationId,
-    },
-  );
+    });
   if (policyMode() === 'traditional') {
     return await cannedReply(ctx, worldId, conversationId, 'continue', {
       player,
@@ -184,6 +203,7 @@ export async function continueConversationMessage(
   prompt.push(
     ...socialPrompts(agent, player.id, otherPlayer.id, otherPlayer.name, nameLookup(names)),
   );
+  prompt.push(roster);
   prompt.push(...untrustedMemoryInstructions(memories));
   prompt.push(
     `Below is the current chat history between you and ${otherPlayer.name}.`,
@@ -215,7 +235,7 @@ export async function continueConversationMessage(
     },
     trace,
   );
-  return trimContentPrefx(content, lastPrompt);
+  return trimContentPrefx(content, lastPrompt, player.name);
 }
 
 export async function leaveConversationMessage(
@@ -225,15 +245,13 @@ export async function leaveConversationMessage(
   playerId: GameId<'players'>,
   otherPlayerId: GameId<'players'>,
 ): Promise<string> {
-  const { player, otherPlayer, conversation, agent, otherAgent, names } = await ctx.runQuery(
-    selfInternal.queryPromptData,
-    {
+  const { player, otherPlayer, conversation, agent, otherAgent, names, roster } =
+    await ctx.runQuery(selfInternal.queryPromptData, {
       worldId,
       playerId,
       otherPlayerId,
       conversationId,
-    },
-  );
+    });
   if (policyMode() === 'traditional') {
     return await cannedReply(ctx, worldId, conversationId, 'leave', {
       player,
@@ -253,6 +271,7 @@ export async function leaveConversationMessage(
   prompt.push(
     ...socialPrompts(agent, player.id, otherPlayer.id, otherPlayer.name, nameLookup(names)),
   );
+  prompt.push(roster);
   prompt.push(
     `Below is the current chat history between you and ${otherPlayer.name}.`,
     `How would you like to tell them that you're leaving? Your response should be brief and within 200 characters.`,
@@ -281,7 +300,7 @@ export async function leaveConversationMessage(
     },
     trace,
   );
-  return trimContentPrefx(content, lastPrompt);
+  return trimContentPrefx(content, lastPrompt, player.name);
 }
 
 function agentPrompts(
@@ -454,6 +473,7 @@ export const queryPromptData = internalQuery({
     const names = allDescriptions.map((d) => ({ playerId: d.playerId, name: d.name }));
     return {
       names,
+      roster: villageRoster(world.agents, world.players, names, args.playerId),
       player: { name: playerDescription.name, ...player },
       otherPlayer: { name: otherPlayerDescription.name, ...otherPlayer },
       conversation,
