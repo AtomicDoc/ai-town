@@ -64,8 +64,8 @@ node scripts/export-run.mjs <runId> experiments/<runId>
 
 The system Ollama only uses GPU 0; at 50 NPCs it saturates while GPU 1 sits idle. With `--gpus 2` the script:
 
-1. **Starts a second Ollama** as your user (no sudo) with `scripts/second-ollama.sh`, pinned to GPU 1 (`CUDA_VISIBLE_DEVICES=1`) on port 11435. It listens only on the Docker bridge (`docker0`), so the Convex container can reach it but the network can't.
-2. **Gets the models.** It reuses the system's downloaded models if your user can read `/usr/share/ollama/.ollama/models`; otherwise it pulls its own copy of the model and `mxbai-embed-large` into `~/.ollama` (one time, a few GB).
+1. **Starts a second Ollama** as a Docker container (`npc-ollama-gpu1`, no sudo) with `scripts/second-ollama.sh`, given only GPU 1 (`--gpus device=1`). It joins the Convex backend's Docker network, so the backend reaches it by name (`http://npc-ollama-gpu1:11434`). That traffic stays between containers, so Molly's host firewall doesn't block it. (A plain Ollama process on port 11435 was unreachable from the backend for that reason.) It's also published on `127.0.0.1:11435` for the script's own checks. It uses the same Ollama version as the system Ollama when Docker Hub has that image.
+2. **Gets the models.** They're kept in `~/.ollama/models`: the model and `mxbai-embed-large` are pulled there once (a few GB). After the warm-up the script checks that the model is in GPU memory and stops if it fell back to the CPU.
 3. **Sets `OLLAMA_HOSTS`** to both URLs. Each NPC is assigned to one GPU by a hash of its player ID, so its conversations, memories, and embeddings always run on the same GPU. A conversation runs on the GPU of whoever is speaking.
 4. **Checks** from inside the backend (`testing:pingOllamas`) that both Ollamas are reachable and have both models, and aborts if not. It also loads the model on both GPUs before the clock starts.
 5. **Cleans up** when the run ends (or on Ctrl+C): stops the second Ollama and removes `OLLAMA_HOSTS`.
@@ -75,8 +75,8 @@ scripts/run-benchmark.sh --config C --npcs 50 --minutes 20 --events 4 --model ll
 ```
 
 - **Results:** `meta.json` records `gpus` and the two URLs. Every LLM call records which Ollama served it (`endpoint`), and `summary.csv` gains `llmCallsGpu0/1` and `chatP50MsGpu0/1` next to the per-GPU utilization.
-- **By hand:** `scripts/second-ollama.sh start llama3.1:8b`, `status`, and `stop`. The log is at `~/.npc-ollama-gpu1/ollama.log`.
-- **If no `ollama` binary is found,** the script prints a one-line user install (`~/bin/ollama`, no sudo).
+- **By hand:** `scripts/second-ollama.sh start llama3.1:8b`, `status`, and `stop`. `stop` saves the container's log to `~/.npc-ollama-gpu1/ollama.log`; while it runs, use `docker logs npc-ollama-gpu1`.
+- **Needs** Docker to be able to give containers a GPU (`nvidia-container-toolkit`). If it can't, the script says so; the fallback is an admin allowing TCP 11435 from Docker networks through the host firewall.
 - **For the thesis:** report 1-GPU and 2-GPU runs as separate conditions. They're two separate Ollama servers, not one model split across both cards.
 
 ## Summarize

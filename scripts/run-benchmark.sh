@@ -7,7 +7,7 @@
 #   scripts/run-benchmark.sh --config D --npcs 20 --minutes 20 --events 4   # 4 scripted events
 #   scripts/run-benchmark.sh --config C --npcs 50 --minutes 20 --model llama3.1:8b --gpus 2
 #
-# --gpus 2 starts a second Ollama on GPU 1 (scripts/second-ollama.sh, no sudo)
+# --gpus 2 starts a second Ollama on GPU 1 (scripts/second-ollama.sh: a Docker container, no sudo)
 # and splits the NPCs between the two GPUs; it's stopped again when the run ends.
 #
 # Steps:
@@ -111,7 +111,10 @@ if [ "$GPUS" = 2 ] && [ "$POLICY" != traditional ]; then
   fi
   log "Starting a second Ollama on GPU 1 and loading $MODEL_IN_USE (first time can take a while)..."
   SECOND_OLLAMA=1
-  SECOND_URL="$(scripts/second-ollama.sh start "$MODEL_IN_USE" | tail -1)"
+  SECOND_URL="$(scripts/second-ollama.sh start "$MODEL_IN_USE" | tail -1)" || {
+    log "The second Ollama didn't start; aborting"
+    exit 1
+  }
   FIRST_URL="$(cx env get OLLAMA_HOST 2> /dev/null || true)"
   FIRST_URL="${FIRST_URL:-http://host.docker.internal:11434}"
   cx env set OLLAMA_HOSTS "$FIRST_URL,$SECOND_URL" > /dev/null
