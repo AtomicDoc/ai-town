@@ -35,6 +35,44 @@ export function plainInventory(raw: Record<string, number> | undefined): string 
     : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
+/**
+ * Who actually lives in the village, grouped by job, plus an instruction not to
+ * invent anyone (M6: without it, NPCs made up villagers like "Elara" and
+ * "Emily and Victor" and passed invented gossip around). Excludes `selfId`.
+ */
+export function villageRoster(
+  agents: { playerId: string; job?: SerializedJob }[],
+  players: { id: string; human?: string }[],
+  names: { playerId: string; name: string }[],
+  selfId: string,
+): string {
+  const nameOf = (id: string) => names.find((n) => n.playerId === id)?.name;
+  const groups = new Map<string, string[]>();
+  const add = (label: string, name: string | undefined) => {
+    if (!name) return;
+    groups.set(label, [...(groups.get(label) ?? []), name]);
+  };
+  for (const kind of Object.keys(JOB_DEFINITIONS) as (keyof typeof JOB_DEFINITIONS)[]) {
+    for (const a of agents) {
+      if (a.playerId !== selfId && a.job?.kind === kind) add(kind, nameOf(a.playerId));
+    }
+  }
+  for (const a of agents) {
+    if (a.playerId !== selfId && !a.job) add('no job', nameOf(a.playerId));
+  }
+  for (const p of players) {
+    if (p.human && p.id !== selfId) add('visiting', nameOf(p.id));
+  }
+  const parts = [...groups.entries()].map(([label, people]) => {
+    const plural = people.length > 1 && label !== 'no job' && label !== 'visiting';
+    return `${plural ? `${label}s` : label} ${people.join(', ')}`;
+  });
+  return (
+    `Everyone else in the village: ${parts.join('; ')}. ` +
+    `Only mention people on this list, and don't make up news or events you haven't heard about.`
+  );
+}
+
 /** One-line role description for anyone, e.g. "Bob is the village farmer at the wheat field." */
 export function describeRole(name: string, agent: AgentState | null): string | undefined {
   if (!agent?.job) {

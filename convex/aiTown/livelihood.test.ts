@@ -1,4 +1,4 @@
-import { describeRole, livelihoodPrompts, plainInventory } from './livelihood';
+import { describeRole, livelihoodPrompts, plainInventory, villageRoster } from './livelihood';
 import { newJob } from './jobs';
 import { GAME_DAY_LENGTH } from '../constants';
 import { HUNGER_FULL_TIME } from './needs';
@@ -63,5 +63,35 @@ describe('livelihoodPrompts', () => {
       'Stella is the village shopkeeper at the village shop.',
     );
     expect(describeRole('Me', null)).toBeUndefined();
+  });
+});
+
+describe('villageRoster', () => {
+  const names = [
+    { playerId: 'p:1', name: 'Traveler' },
+    { playerId: 'p:2', name: 'Alice' },
+    { playerId: 'p:3', name: 'Lucky' },
+    { playerId: 'p:4', name: 'Bob' },
+    { playerId: 'p:5', name: 'Stella' },
+    { playerId: 'p:6', name: 'Ada' },
+  ];
+  const agents = [
+    { playerId: 'p:2', job: newJob('baker') },
+    { playerId: 'p:3', job: newJob('shopkeeper') },
+    { playerId: 'p:4', job: newJob('farmer') },
+    { playerId: 'p:5', job: newJob('shopkeeper') },
+    { playerId: 'p:6' },
+  ];
+  const players = [{ id: 'p:1', human: 'Me' }, ...agents.map((a) => ({ id: a.playerId }))];
+
+  test('groups everyone else by job and forbids inventing people', () => {
+    expect(villageRoster(agents, players, names, 'p:3')).toBe(
+      'Everyone else in the village: farmer Bob; baker Alice; shopkeeper Stella; no job Ada; visiting Traveler. ' +
+        "Only mention people on this list, and don't make up news or events you haven't heard about.",
+    );
+  });
+
+  test('plural job labels when several people share a job', () => {
+    expect(villageRoster(agents, players, names, 'p:2')).toContain('shopkeepers Lucky, Stella');
   });
 });

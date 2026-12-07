@@ -312,11 +312,14 @@ export function recordTheft(
   victimId: string,
   item: ItemKind,
   quantity: number,
+  /** Where it happened (default: the thief's position). Staged thefts use the victim's. */
+  location?: Point,
 ): { witnesses: string[]; victimKnows: boolean } {
   const thief = game.world.players.get(thiefId as GameId<'players'>);
   if (!thief) {
     return { witnesses: [], victimKnows: false };
   }
+  const where = location ?? thief.position;
   const belief: Belief = {
     kind: 'theft',
     thief: thiefId as GameId<'players'>,
@@ -338,7 +341,7 @@ export function recordTheft(
   }
   // Bystanders within sight form first-hand beliefs too.
   const witnesses: string[] = [];
-  for (const agent of witnessesAt(game, thief.position, [thiefId, victimId])) {
+  for (const agent of witnessesAt(game, where, [thiefId, victimId])) {
     addBelief(agent, belief);
     adjustOpinion(agent, thiefId, OPINION_DELTAS.witnessedTheft);
     enqueueEvent(agent, { kind: 'witnessedTheft', ...event });

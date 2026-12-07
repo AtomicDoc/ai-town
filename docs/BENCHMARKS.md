@@ -70,13 +70,16 @@ This writes `experiments/summary.csv` / `summary.md` (one row per run: LLM calls
 
 Trim this to the GPU time you're allotted. Run A first: it needs no GPU, so it can go any time.
 
-| | 5 NPCs | 20 NPCs | 50 NPCs |
-|---|---|---|---|
-| A (traditional) | 30 min | 30 min | 30 min |
-| D (hybrid) | 30 min | 30 min | 30 min |
-| C (llm-heavy) | 30 min | 30 min | 30 min |
+```
+for npcs in 5 20 50; do for config in A D C; do for seed in 1 2 3; do
+  scripts/run-benchmark.sh --config $config --npcs $npcs --minutes 20 --events 4 --seed $seed
+done; done; done
+node scripts/analyze-runs.mjs
+```
 
-- **Repeats:** use 3 seeds (`--seed 1/2/3`) per cell for variance.
+- **20 minutes = one full game day,** so every run covers the same shifts (10-minute runs cover only half a day, and which half depends on when they start).
+- **`--events 4`** stages 2 thefts and 2 broke-and-hungry NPCs at 1/5, 2/5, 3/5 and 4/5 of the run, chosen from the seed. Without it, unusual events almost never happen, and configs D and C barely exercise their event decisions.
+- **Repeats:** 3 seeds (`--seed 1/2/3`) per cell for variance. The same seed gives the same villagers and the same event picks.
 - **Model tiers:** repeat D and C with the 13–14B and ~30B models at the NPC count each can sustain.
 
-A full 3 × 3 × 3-seed pass at 30 minutes is about 13.5 hours of run time per model, plus about 2 minutes of setup per run.
+A full 3 × 3 × 3-seed pass at 20 minutes is about 9 hours of run time per model, plus about 2 minutes of setup per run.

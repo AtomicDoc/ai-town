@@ -14,7 +14,7 @@ import {
 } from './decisionPolicy';
 import { chatCompletion } from '../util/llm';
 import { llmTrace } from '../util/llmTrace';
-import { livelihoodPrompts } from './livelihood';
+import { livelihoodPrompts, villageRoster } from './livelihood';
 import { socialPrompts } from './relationships';
 import { WorldMap, serializedWorldMap } from './worldMap';
 import { rememberConversation } from '../agent/memory';
@@ -234,6 +234,7 @@ export const decisionPromptData = internalQuery({
       identity: agentDescription?.identity ?? '',
       names,
       people: justTalked ? [] : freeToTalk(world, args.playerId, names, now),
+      roster: villageRoster(world.agents, world.players, names, args.playerId),
     };
   },
 });
@@ -270,6 +271,7 @@ export const agentDecide = internalAction({
         ...(args.event.subject && subjectName
           ? socialPrompts(data.agent, args.playerId, args.event.subject, subjectName, nameOf)
           : []),
+        data.roster,
       ];
       const messages = decisionPrompt({
         name,
@@ -337,13 +339,16 @@ async function planIdleWithLlm(
           people,
           // Random order so neither option benefits from coming first.
           talkFirst: Math.random() < 0.5,
-          context: livelihoodPrompts(
-            { name, ...data.player },
-            data.agent,
-            { name: '' },
-            null,
-            Date.now(),
-          ),
+          context: [
+            ...livelihoodPrompts(
+              { name, ...data.player },
+              data.agent,
+              { name: '' },
+              null,
+              Date.now(),
+            ),
+            data.roster,
+          ],
         }),
         max_tokens: 40,
         temperature: 0.9,

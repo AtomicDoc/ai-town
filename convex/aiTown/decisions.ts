@@ -15,7 +15,7 @@ import { Conversation } from './conversation';
 import { movePlayer } from './movement';
 import { countItem } from './inventory';
 import { approach, findOpenTile, findWorkers, resolveWorkplace } from './jobs';
-import { IDLE_ACTIVITY_DURATION, IdlePlan, nearestPlace, recordAction } from './idle';
+import { IDLE_ACTIVITY_DURATION, IdlePlan, placeAt, recordAction } from './idle';
 import { INTERACT_DISTANCE, performPlayerAction } from './actions';
 import {
   AgentEvent,
@@ -318,7 +318,7 @@ export function applyDecision(
     greet: `went to talk with ${who}`,
   };
   if (remembered[choice]) {
-    recordAction(agent, now, remembered[choice]!, nearestPlace(player.position).name);
+    recordAction(agent, now, remembered[choice]!, placeAt(player.position));
   }
   return note;
 }
@@ -396,7 +396,7 @@ export function tickIntent(game: Game, now: number, agent: Agent, player: Player
       agent,
       now,
       `stole a loaf of bread from ${nameOf(game, target.id)}`,
-      nearestPlace(player.position).name,
+      placeAt(player.position),
     );
   } catch (e: any) {
     console.log(`[decision] ${player.id} couldn't steal: ${e.message}`);
