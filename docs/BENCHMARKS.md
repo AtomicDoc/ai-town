@@ -34,10 +34,20 @@ Each run **wipes and re-creates the world** (the `llmCalls` and `decisions` tabl
 
 ```
 experiments/<runId>/
-  meta.json         settings, start/end times, git commit
-  llmCalls.jsonl    every LLM/embedding call (purpose, latency, tokens)
-  decisions.jsonl   every decision (routine/event, scripted/llm, choice)
-  gpu.csv           per-GPU utilization, memory, power, temperature
+  meta.json           settings, start/end times, git commit
+  llmCalls.jsonl      every LLM/embedding call (purpose, latency, tokens)
+  decisions.jsonl     every decision (routine/event, scripted/llm, choice,
+                      and for LLM event decisions a one-sentence reason)
+  gpu.csv             per-GPU utilization, memory, power, temperature
+  messages.jsonl      every line of dialogue, with speaker names
+  conversations.jsonl who talked with whom, when, for how many messages
+  memories.jsonl      the NPCs' own memories: conversation summaries and
+                      reflections (none in config A, which makes no model calls)
+  agents.json         each NPC's final state: job, coins, items, hunger,
+                      opinions, beliefs, recent actions
+  transcripts.md      readable conversations, in game time
+  thoughts.md         per NPC: memories, reasons for reactions to events,
+                      free-time choices, and final state
 ```
 
 `experiments/` is gitignored: **copy it off Molly after each session** (it's thesis data).

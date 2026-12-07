@@ -57,6 +57,8 @@ export const decisionFields = {
   options: v.optional(v.array(v.string())),
   /** LLM decision latency (ms), from request to reply. */
   latencyMs: v.optional(v.number()),
+  /** The LLM's one-sentence reason for an event decision, when it gave one. */
+  reason: v.optional(v.string()),
   /** Policy mode in force: 'hybrid' | 'traditional' | 'llm-heavy'. */
   policy: v.string(),
   experiment: v.optional(v.string()),

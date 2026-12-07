@@ -8,7 +8,7 @@ import {
   decisionChoice,
   decisionPrompt,
   describeEvent,
-  parseChoice,
+  parseDecisionReply,
   serializedEvent,
   policyMode,
 } from './decisionPolicy';
@@ -250,6 +250,7 @@ export const agentDecide = internalAction({
   handler: async (ctx, args) => {
     const started = Date.now();
     let choice: DecisionChoice | undefined;
+    let reason: string | undefined;
     try {
       const data = await ctx.runQuery(internal.aiTown.agentOperations.decisionPromptData, {
         worldId: args.worldId,
@@ -279,10 +280,12 @@ export const agentDecide = internalAction({
         subjectName,
       });
       const { content } = await chatCompletion(
-        { messages, max_tokens: 12, temperature: 0.7 },
+        // Option name plus a one-sentence reason (kept for the thesis's
+        // believability analysis; see decisions.reason).
+        { messages, max_tokens: 60, temperature: 0.7 },
         llmTrace(ctx, `decision.${args.event.kind}`, args.playerId),
       );
-      choice = parseChoice(content, args.options);
+      ({ choice, reason } = parseDecisionReply(content, args.options));
       console.log(`[decision] ${args.playerId} LLM replied "${content.trim()}" -> ${choice}`);
     } catch (e) {
       console.error(`[decision] LLM decision failed for ${args.playerId}: ${String(e)}`);
@@ -299,6 +302,7 @@ export const agentDecide = internalAction({
         mode,
         options: args.options,
         latencyMs: Date.now() - started,
+        ...(reason ? { reason } : {}),
       },
     });
   },

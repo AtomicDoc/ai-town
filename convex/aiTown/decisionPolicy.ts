@@ -198,7 +198,8 @@ export function decisionPrompt(args: {
         `Something just happened: ${args.event}`,
         `Decide what you do next, staying true to your personality. Choose exactly one option:`,
         ...menu,
-        `Reply with only the option name.`,
+        `Reply on one line: the option name, then a | and one short sentence saying why.`,
+        `Format: <option> | <why, in one short sentence>`,
       ].join('\n'),
     },
     { role: 'user', content: 'Your choice:' },
@@ -214,6 +215,28 @@ function optionPatterns(option: string): string[] {
  * Pick the option the reply names first (case-insensitive; "warnOthers" also
  * matches "warn others"). Undefined if the reply names none of them.
  */
+/** Longest reason kept from a decision reply. */
+export const MAX_REASON_LENGTH = 200;
+
+/**
+ * Parse "<option> | <reason>". The option is looked for before the "|" first
+ * (so a reason mentioning another option doesn't win), then in the whole reply.
+ */
+export function parseDecisionReply(
+  reply: string,
+  options: DecisionChoice[],
+): { choice?: DecisionChoice; reason?: string } {
+  const [head, ...rest] = reply.split('|');
+  const choice = parseChoice(head, options) ?? parseChoice(reply, options);
+  const reason = rest
+    .join('|')
+    .replace(/\s+/g, ' ')
+    .replace(/^["'`*\s]+|["'`*\s]+$/g, '')
+    .slice(0, MAX_REASON_LENGTH)
+    .trim();
+  return { ...(choice ? { choice } : {}), ...(reason ? { reason } : {}) };
+}
+
 export function parseChoice(reply: string, options: DecisionChoice[]): DecisionChoice | undefined {
   const text = reply.toLowerCase();
   let best: { option: DecisionChoice; index: number } | undefined;
