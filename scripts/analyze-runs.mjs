@@ -86,6 +86,8 @@ export function summarizeRun(meta, calls, decisions, gpu) {
     npcs: meta.npcs,
     model: meta.model,
     seed: meta.seed,
+    events: meta.events ?? 0,
+    gpus: meta.gpus ?? 1,
     minutes: round(minutes, 1),
     llmCalls: runCalls.length,
     llmCallsPerNpcHour: round(perHour(runCalls.length)),
@@ -112,6 +114,18 @@ export function summarizeRun(meta, calls, decisions, gpu) {
       .length,
     idleTalkChosen: idle.filter((d) => d.choice.startsWith('talk:')).length,
   };
+
+  // Dual-GPU runs: how many calls each Ollama served (meta.ollamaHosts lists
+  // them in GPU order) and its chat latency.
+  const hosts = (meta.ollamaHosts ?? []).map((h) => h.replace(/\/+$/, ''));
+  if (hosts.length > 1) {
+    hosts.forEach((host, i) => {
+      const mine = runCalls.filter((c) => c.endpoint === host);
+      row[`llmCallsGpu${i}`] = mine.length;
+      const ms = mine.filter((c) => c.kind === 'chat').map((c) => c.durationMs);
+      row[`chatP50MsGpu${i}`] = percentile(ms, 50) ?? '';
+    });
+  }
 
   // GPU: mean/max utilization and mean memory per GPU during the run.
   const samples = gpu.filter((s) => inWindow(s.epoch_ms));
@@ -166,6 +180,7 @@ export function analyze(dir) {
     'runId',
     'config',
     'npcs',
+    'gpus',
     'model',
     'minutes',
     'llmCalls',
