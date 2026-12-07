@@ -14,7 +14,7 @@ import { DELETE_BATCH_SIZE } from './constants';
 import { kickEngine, startEngine, stopEngine } from './aiTown/main';
 import { insertInput } from './aiTown/insertInput';
 import { fetchEmbedding } from './util/llm';
-import { chatCompletion } from './util/llm';
+import { chatCompletion, getLLMConfig, ollamaUrls } from './util/llm';
 import { startConversationMessage } from './agent/conversation';
 import { GameId } from './aiTown/ids';
 import { JobKind, jobKind } from './aiTown/jobs';
@@ -481,6 +481,31 @@ export const testCompletion = internalAction({
         { content: 'Where is pizza?', role: 'user' },
       ],
     });
+  },
+});
+
+// Dual-GPU check (M6): can the backend reach every Ollama in OLLAMA_HOSTS, and
+// does each have the chat and embedding models? run-benchmark.sh --gpus 2 aborts
+// if any line says UNREACHABLE or MISSING.
+//   npx convex run testing:pingOllamas
+export const pingOllamas = internalAction({
+  args: {},
+  handler: async () => {
+    const { chatModel, embeddingModel } = getLLMConfig();
+    const lines: string[] = [];
+    for (const url of ollamaUrls()) {
+      try {
+        const resp = await fetch(url + '/api/tags', { signal: AbortSignal.timeout(5000) });
+        const { models } = (await resp.json()) as { models: { name: string }[] };
+        const names = models.map((m) => m.name);
+        const has = (m: string) => names.some((n) => n === m || n === `${m}:latest`);
+        const missing = [chatModel, embeddingModel].filter((m) => !has(m));
+        lines.push(missing.length ? `MISSING ${missing.join(', ')} at ${url}` : `ok ${url}`);
+      } catch (e: any) {
+        lines.push(`UNREACHABLE ${url} (${e?.message ?? e})`);
+      }
+    }
+    return lines.join('; ');
   },
 });
 

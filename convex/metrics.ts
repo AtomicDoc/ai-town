@@ -34,6 +34,8 @@ export const llmCallFields = {
   completionTokens: v.optional(v.number()),
   /** Embedding batch size. */
   inputs: v.optional(v.number()),
+  /** Which Ollama served the call, when several are configured (OLLAMA_HOSTS). */
+  endpoint: v.optional(v.string()),
   ok: v.boolean(),
   error: v.optional(v.string()),
   /** Experiment labels from EXPERIMENT_CONFIG / EXPERIMENT_RUN_ID. */

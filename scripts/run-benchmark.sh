@@ -5,6 +5,10 @@
 #   scripts/run-benchmark.sh --config D --npcs 20 --minutes 30
 #   scripts/run-benchmark.sh --config C --npcs 50 --minutes 60 --model llama3.1:8b --seed 2
 #   scripts/run-benchmark.sh --config D --npcs 20 --minutes 20 --events 4   # 4 scripted events
+#   scripts/run-benchmark.sh --config C --npcs 50 --minutes 20 --model llama3.1:8b --gpus 2
+#
+# --gpus 2 starts a second Ollama on GPU 1 (scripts/second-ollama.sh, no sudo)
+# and splits the NPCs between the two GPUs; it's stopped again when the run ends.
 #
 # Steps:
 #   1. set DECISION_POLICY / EXPERIMENT_CONFIG / EXPERIMENT_RUN_ID / KEEP_WORLD_RUNNING
@@ -27,6 +31,7 @@ MINUTES=30
 MODEL=""
 SEED=1
 EVENTS=0
+GPUS=1
 RUN_ID=""
 usage() {
   sed -n '2,9p' "$0"
@@ -40,6 +45,7 @@ while [ $# -gt 0 ]; do
     --model) MODEL="$2"; shift 2 ;;
     --seed) SEED="$2"; shift 2 ;;
     --events) EVENTS="$2"; shift 2 ;;
+    --gpus) GPUS="$2"; shift 2 ;;
     --run-id) RUN_ID="$2"; shift 2 ;;
     *) usage ;;
   esac
@@ -49,6 +55,10 @@ case "$CONFIG" in
   C) POLICY=llm-heavy ;;
   D) POLICY=hybrid ;;
   *) echo "--config must be A, C, or D"; usage ;;
+esac
+case "$GPUS" in
+  1 | 2) ;;
+  *) echo "--gpus must be 1 or 2"; usage ;;
 esac
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
@@ -78,14 +88,50 @@ if [ -z "$RUN_ID" ]; then
 fi
 OUT="experiments/$RUN_ID"
 mkdir -p "$OUT"
-log "Run $RUN_ID: config $CONFIG ($POLICY), $NPCS NPCs, $MINUTES min, model $MODEL_IN_USE"
+log "Run $RUN_ID: config $CONFIG ($POLICY), $NPCS NPCs, $MINUTES min, model $MODEL_IN_USE, $GPUS GPU(s)"
 
 GPU_PID=""
+SECOND_OLLAMA=""
 cleanup() {
   [ -n "$GPU_PID" ] && kill "$GPU_PID" 2> /dev/null || true
   cx env remove EXPERIMENT_RUN_ID > /dev/null 2>&1 || true
+  if [ -n "$SECOND_OLLAMA" ]; then
+    cx env remove OLLAMA_HOSTS > /dev/null 2>&1 || true
+    scripts/second-ollama.sh stop || true
+  fi
 }
 trap cleanup EXIT
+
+# 0. GPUs. One GPU: the system Ollama only. Two: add a second Ollama on GPU 1
+#    and list both in OLLAMA_HOSTS (NPCs are split between them by player id).
+if [ "$GPUS" = 2 ] && [ "$POLICY" != traditional ]; then
+  if [ "$MODEL_IN_USE" = default ]; then
+    echo "--gpus 2 needs a model name: pass --model (e.g. --model llama3.1:8b)"
+    exit 1
+  fi
+  log "Starting a second Ollama on GPU 1 and loading $MODEL_IN_USE (first time can take a while)..."
+  SECOND_OLLAMA=1
+  SECOND_URL="$(scripts/second-ollama.sh start "$MODEL_IN_USE" | tail -1)"
+  FIRST_URL="$(cx env get OLLAMA_HOST 2> /dev/null || true)"
+  FIRST_URL="${FIRST_URL:-http://host.docker.internal:11434}"
+  cx env set OLLAMA_HOSTS "$FIRST_URL,$SECOND_URL" > /dev/null
+  PING="$(cx run testing:pingOllamas | tail -1)"
+  log "Ollamas: $PING"
+  if echo "$PING" | grep -qE 'UNREACHABLE|MISSING'; then
+    log "The backend can't use both Ollamas; aborting (see ~/.npc-ollama-gpu1/ollama.log)"
+    exit 1
+  fi
+  # Load the model on GPU 0 too, so neither GPU starts cold.
+  curl -sf http://127.0.0.1:11434/api/generate \
+    -d "{\"model\": \"$MODEL_IN_USE\", \"prompt\": \"hi\", \"stream\": false, \"options\": {\"num_predict\": 1}}" \
+    > /dev/null || log "GPU 0 warm-up failed; continuing"
+elif [ "$GPUS" = 2 ]; then
+  log "Config A makes no model calls; --gpus 2 has nothing to do"
+  GPUS=1
+  cx env remove OLLAMA_HOSTS > /dev/null 2>&1 || true
+else
+  cx env remove OLLAMA_HOSTS > /dev/null 2>&1 || true
+fi
 
 # 1. Settings (before the world starts, so every step is tagged).
 cx env set DECISION_POLICY "$POLICY" > /dev/null
@@ -151,6 +197,8 @@ cat > "$OUT/meta.json" << EOF
   "minutes": $MINUTES,
   "seed": $SEED,
   "events": $EVENTS,
+  "gpus": $GPUS,
+  "ollamaHosts": [$([ -n "$SECOND_OLLAMA" ] && echo "\"$FIRST_URL\", \"$SECOND_URL\"")],
   "model": "$MODEL_IN_USE",
   "startedAt": $START_MS,
   "endedAt": $END_MS,

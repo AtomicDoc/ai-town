@@ -125,6 +125,8 @@ export type LlmCallRecord = {
   promptTokens?: number;
   completionTokens?: number;
   inputs?: number;
+  /** Which Ollama served the call (when several are configured). */
+  endpoint?: string;
   ok: boolean;
   error?: string;
 };
@@ -138,7 +140,7 @@ export type LlmTrace = {
 
 async function traceCall<T>(
   trace: LlmTrace | undefined,
-  base: { kind: 'chat' | 'embedding'; model: string; inputs?: number },
+  base: { kind: 'chat' | 'embedding'; model: string; inputs?: number; endpoint?: string },
   run: () => Promise<{
     value: T;
     retries: number;
@@ -180,6 +182,39 @@ async function traceCall<T>(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Several Ollama instances (M6 dual-GPU): OLLAMA_HOSTS="url1,url2" lists them,
+// e.g. the system Ollama on GPU 0 and a second one pinned to GPU 1. Each NPC is
+// routed to one by a stable hash of its player id, so its conversations and
+// memories always run on the same GPU. Without OLLAMA_HOSTS, OLLAMA_HOST is used.
+// ---------------------------------------------------------------------------
+
+export function ollamaUrls(): string[] {
+  const list = (process.env.OLLAMA_HOSTS ?? '')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  return list.length ? list : [getLLMConfig().url];
+}
+
+/** Small stable string hash (FNV-1a). */
+export function hashString(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
+
+let roundRobin = 0;
+/** The instance for `key` (stable per key); round-robin when there's no key. */
+export function pickUrl(urls: string[], key?: string): string {
+  if (urls.length === 1) return urls[0];
+  if (key === undefined) return urls[roundRobin++ % urls.length];
+  return urls[hashString(key) % urls.length];
+}
+
 const AuthHeaders = (): Record<string, string> =>
   getLLMConfig().apiKey
     ? {
@@ -218,9 +253,12 @@ export async function chatCompletion(
   console.log(body);
   const started = Date.now();
   let usage: CreateChatCompletionResponse['usage'];
+  // Several Ollamas (OLLAMA_HOSTS): route by player so each NPC stays on one GPU.
+  const url = config.provider === 'ollama' ? pickUrl(ollamaUrls(), trace?.playerId) : config.url;
+  const multiple = config.provider === 'ollama' && ollamaUrls().length > 1;
   const { value, retries } = await traceCall(
     trace,
-    { kind: 'chat', model: body.model },
+    { kind: 'chat', model: body.model, ...(multiple ? { endpoint: url } : {}) },
     async () => {
       const out = await retryWithBackoff(() => requestChat());
       return {
@@ -234,7 +272,7 @@ export async function chatCompletion(
   return { content: value, retries, ms: Date.now() - started };
 
   async function requestChat(): Promise<string | ChatCompletionContent> {
-    const result = await fetch(config.url + '/v1/chat/completions', {
+    const result = await fetch(url + '/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -247,7 +285,7 @@ export async function chatCompletion(
       const error = await result.text();
       console.error({ error });
       if (result.status === 404 && config.provider === 'ollama') {
-        await tryPullOllama(body.model!, error);
+        await tryPullOllama(body.model!, error, url);
       }
       throw {
         retry: result.status === 429 || result.status >= 500,
@@ -269,10 +307,10 @@ export async function chatCompletion(
   }
 }
 
-export async function tryPullOllama(model: string, error: string) {
+export async function tryPullOllama(model: string, error: string, url = getLLMConfig().url) {
   if (error.includes('try pulling')) {
     console.error('Embedding model not found, pulling from Ollama');
-    const pullResp = await fetch(getLLMConfig().url + '/api/pull', {
+    const pullResp = await fetch(url + '/api/pull', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -287,11 +325,21 @@ export async function tryPullOllama(model: string, error: string) {
 export async function fetchEmbeddingBatch(texts: string[], trace?: LlmTrace) {
   const config = getLLMConfig();
   if (config.provider === 'ollama') {
+    const urls = ollamaUrls();
+    // Per player when known (same GPU as its chats), otherwise per text.
+    const urlFor = (t: string) => pickUrl(urls, trace?.playerId ?? t);
     const { value: embeddings } = await traceCall(
       trace,
-      { kind: 'embedding', model: config.embeddingModel, inputs: texts.length },
+      {
+        kind: 'embedding',
+        model: config.embeddingModel,
+        inputs: texts.length,
+        ...(urls.length > 1 && texts.length ? { endpoint: urlFor(texts[0]) } : {}),
+      },
       async () => ({
-        value: await Promise.all(texts.map(async (t) => (await ollamaFetchEmbedding(t)).embedding)),
+        value: await Promise.all(
+          texts.map(async (t) => (await ollamaFetchEmbedding(t, urlFor(t))).embedding),
+        ),
         retries: 0,
       }),
     );
@@ -770,10 +818,10 @@ export class ChatCompletionContent {
   }
 }
 
-export async function ollamaFetchEmbedding(text: string) {
+export async function ollamaFetchEmbedding(text: string, url = getLLMConfig().url) {
   const config = getLLMConfig();
   const { result } = await retryWithBackoff(async () => {
-    const resp = await fetch(config.url + '/api/embeddings', {
+    const resp = await fetch(url + '/api/embeddings', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -782,7 +830,7 @@ export async function ollamaFetchEmbedding(text: string) {
     });
     if (resp.status === 404) {
       const error = await resp.text();
-      await tryPullOllama(config.embeddingModel, error);
+      await tryPullOllama(config.embeddingModel, error, url);
       throw new Error(`Failed to fetch embeddings: ${resp.status}`);
     }
     return (await resp.json()).embedding as number[];
